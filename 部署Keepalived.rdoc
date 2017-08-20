@@ -15,6 +15,7 @@ kernel-source
 确认/usr/src目录有内核源码目录：
  
 若/usr/src没有linux目录需要执行如下命令安装kernel-source
+
 zypper install kernel-source
 安装完后/usr/src目录下有kernel目录：
  
