@@ -1,0 +1,219 @@
+
+如下操作步骤需要在主、备机上完成。
+前提条件
+gcc环境
+操作系统为Suse11 sp3 x64，需要安装gcc
+若未安装gcc（使用如下命令验证：）：
+ 
+
+已经安装gcc
+ 
+插入系统光盘，用如下命令安装gcc
+zypper install gcc
+
+kernel-source
+确认/usr/src目录有内核源码目录：
+ 
+若/usr/src没有linux目录需要执行如下命令安装kernel-source
+zypper install kernel-source
+安装完后/usr/src目录下有kernel目录：
+ 
+安装openssl1.0.1
+tar -xzf openssl-1.0.1c.tar.gz
+./config --prefix=/usr/local --openssldir=/usr/local/openssl
+make
+make install
+ln -s /usr/local/bin/openssl /usr/bin/openssl
+ 
+
+安装依赖库
+rpm -ivh pam-devel-1.1.5-3.2.2.x86_64.rpm
+rpm -ivh zlib-devel-1.2.7-2.1.2.x86_64.rpm
+rpm -ivh libopenssl-devel-0.9.8j-0.26.1.x86_64.rpm
+
+安装Keepalived
+tar xzf keepalived-1.2.20.tar.gz
+./configure --prefix=/usr/local/keepalived --with-kernel-dir=/usr/src/linux-3.0.76-0.11 --disable-lvs-syncd --disable-lvs
+make
+make install
+
+创建keepalived配置文件
+mkdir /etc/keepalived
+
+创建如下keepalived.conf文件
+主节点：
+! Configuration File for keepalived
+
+global_defs {
+   notification_email {
+     acassen@firewall.loc
+     failover@firewall.loc
+     sysadmin@firewall.loc
+   }
+   notification_email_from Alexandre.Cassen@firewall.loc
+   smtp_server 192.168.200.1
+   smtp_connect_timeout 30
+   router_id LVS_DEVEL
+}
+vrrp_script check_srv {
+        script "/etc/keepalived/check_srv.sh"
+        interval 60
+        fall 2
+        weight -20
+}
+
+vrrp_instance VI_1 {
+    state BACKUP
+    interface eth0
+    virtual_router_id 50
+    priority 80
+    nopreempt
+    advert_int 1
+    authentication {
+        auth_type PASS
+        auth_pass 1111
+    }
+    virtual_ipaddress {
+        17.2.0.66
+    }
+    track_script { 
+        check_srv
+    }
+
+备节点：
+! Configuration File for keepalived
+
+global_defs {
+   notification_email {
+     acassen@firewall.loc
+     failover@firewall.loc
+     sysadmin@firewall.loc
+   }
+   notification_email_from Alexandre.Cassen@firewall.loc
+   smtp_server 192.168.200.1
+   smtp_connect_timeout 30
+   router_id LVS_DEVEL
+}
+vrrp_script check_srv {
+        script "/etc/keepalived/check_srv.sh"
+        interval 60
+        fall 2
+        weight -20
+}
+
+vrrp_instance VI_1 {
+    state BACKUP
+    interface eth1
+    virtual_router_id 50
+    priority 70
+    advert_int 1
+    authentication {
+        auth_type PASS
+        auth_pass 1111
+    }
+    virtual_ipaddress {
+        17.2.0.66
+    }
+    track_script { 
+        check_srv
+    }
+}
+注意：17.2.0.66 替换成实际分配的服务地址
+配置keepalived监测脚本，在/etc/keepalived的目录下创建check_srv.sh，内容如下：
+#!/bin/bash
+sleep 3
+/sbin/ip addr list|grep -w "17.2.0.66"
+srvip_rv=$?
+script1_d=/app/bmc/TrueSight/pw/pronto/bin/pwstartupHALinux
+killpid(){
+        pronet_agent=`ps -ef|grep pronet_agent|grep -v "grep"|awk '{print $2}'`
+                services=`ps -ef|grep "Dservices"|grep -v "grep"|awk '{print $2}'`
+                jserver=`ps -ef|grep "Djserver"|grep -v "grep"|awk '{print $2}' `
+                mcell=`ps -ef|grep "mcell -q -n"|grep -v "grep"|awk '{print $2}'`
+                acell=`ps -ef|grep "mcell -q -l"|grep -v "grep"|awk '{print $2}'`
+                pronet_cntl=`ps -ef|grep "pronet_cntl"|grep -v "grep"|awk '{print $2}'`
+                tunnelproxy=`ps -ef|grep "tunnelproxy"|grep -v "grep"|awk '{print $2}'`
+                rate=`ps -ef|grep "Drate"|grep -v "grep"|awk '{print $2}'`
+        if [ ! -z ${pronet_agent} ];then
+                echo "pronet_agent: kill -9 ${pronet_agent}" >/tmp/tsim.kill
+                 kill -9 ${pronet_agent}
+        fi
+         if [ ! -z ${services} ];then
+            echo "service:kill -9 ${services}"
+          kill -9 ${services}
+        fi
+        if [ ! -z ${jserver} ];then
+            echo "jserver:kill -9 ${jserver}"
+             kill -9 ${jserver}
+         fi
+        if [ ! -z ${mcell} ];then
+             echo "mcell:kill -9 ${mcell}"
+                        kill -9 ${mcell}
+        fi
+         if [ ! -z ${acell} ];then
+                echo "acell:kill -9 ${acell}"
+                                kill -9 ${acell}
+         fi
+        if [ ! -z ${pronet_cntl} ];then
+            echo "pronet_cnt:kill -9 ${pronet_cntl}"
+            kill -9 ${pronet_cntl}
+         fi
+        if [ ! -z ${tunnelproxy} ];then
+            echo "tunnelproxy:kill -9 ${tunnelproxy}"
+            kill -9 ${tunnelproxy}
+        fi
+        if [ ! -z ${rate} ];then
+             echo "rate:kill -9 ${rate}"
+            kill -9 ${rate}
+         fi
+                if pidof httpd;then
+                        kill -9 `pidof httpd`
+                fi
+}
+stopim(){
+        rv=0
+        ${script1_d} stop || rv=1;
+        if [ $rv -eq 1 ];then
+                killpid;
+        fi
+    
+
+}
+
+if [ $srvip_rv -ne 0 ];then
+                        killpid
+            echo "service ip is not on `hostname` `date`" >>/tmp/b.out
+            exit 0
+else
+        #getstatus
+        rv1=0
+        echo "detecting status...`date`" >>/tmp/a.out
+        ${script1_d} status && echo "current status is $rv1 `date`">>/tmp/a.out || rv1=1
+        if [ ${rv1} -eq 0 ];then
+            exit 0
+        else
+                        ${script1_d} start && rv=$? || rv=1
+                        if [ $rv -ne 0 ];then
+                                echo "starting tsim failed `date`" >>/tmp/a.out
+                                stopim;
+                                echo "starting tsim failed end and kill keepalived `date`" >>/tmp/a.out
+                                exit 1
+                        else
+                                echo "tsps started with exit $rv...at `date`" >>/tmp/a.out
+                                exit 0
+                        fi
+
+        fi
+fi
+
+确认上述脚本具有可执行权限(chmod +x check_srv.sh)
+启动keepalived
+/usr/local/keepalived/sbin/keepalived
+查看启动日志：
+tail -f /var/log/messages
+主节点上日志，提示为MASTER状态：
+ 
+
+备份节点日志
+提示为BACKUP STATE
+ 
